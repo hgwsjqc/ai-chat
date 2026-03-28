@@ -1,0 +1,19 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-app-bg: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-border: #e2e6ee;
+  --color-muted: #5c6370;
+  --color-accent: #2563eb;
+  --color-danger: #dc2626;
+  --color-input: #ffffff;
+  --color-bubble-user: #e8ecf4;
+  --color-foreground: #111827;
+}
+
+@layer base {
+  body {
+    @apply m-0 min-h-screen bg-app-bg font-sans text-foreground antialiased;
+  }
+}
