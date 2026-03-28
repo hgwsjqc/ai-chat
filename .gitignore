@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+api/.env
+web/.env
+api/uploads/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# 由 scripts/install-skills.mjs 克隆，不纳入版本库
+third_party/hgwsjqc-skills/
