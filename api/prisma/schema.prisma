@@ -1,0 +1,47 @@
+// https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// 账号（手机号登录）
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  phone        String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  documents   Document[]
+  preferences UserPreference?
+
+  @@map("users")
+}
+
+model Document {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  filename    String
+  storagePath String   @map("storage_path")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  userPreferenceAsDefault UserPreference? @relation("DefaultDocument")
+
+  @@map("documents")
+}
+
+model UserPreference {
+  userId            String  @id @map("user_id") @db.Uuid
+  defaultDocumentId String? @unique @map("default_document_id") @db.Uuid
+
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultDocument Document? @relation("DefaultDocument", fields: [defaultDocumentId], references: [id], onDelete: SetNull)
+
+  @@map("user_preferences")
+}
