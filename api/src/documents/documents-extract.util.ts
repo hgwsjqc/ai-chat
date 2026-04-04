@@ -14,11 +14,11 @@ export function getSkillsRepoRoot(): string {
   return path.resolve(process.cwd(), '..', 'third_party', 'hgwsjqc-skills');
 }
 
-export function getSkillMdPath(kind: 'pdf' | 'pptx'): string {
+export function getSkillMdPath(kind: string): string {
   return path.join(getSkillsRepoRoot(), 'skills', kind, 'SKILL.md');
 }
 
-export function isSkillRepoPresent(kind: 'pdf' | 'pptx'): boolean {
+export function isSkillRepoPresent(kind: string): boolean {
   return existsSync(getSkillMdPath(kind));
 }
 

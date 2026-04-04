@@ -2,6 +2,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   Post,
   Put,
@@ -35,6 +36,7 @@ export class RagController {
   }
 
   @Get('documents')
+  @Header('Cache-Control', 'no-store')
   async list(@CurrentUser() user: JwtPayload) {
     return this.rag.listDocuments(user.sub);
   }

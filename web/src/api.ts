@@ -1,3 +1,5 @@
+import { getStoredToken } from './auth-storage';
+
 const base = import.meta.env.VITE_API_BASE ?? '';
 
 function parseApiErrorMessage(text: string): string {
@@ -14,7 +16,7 @@ function parseApiErrorMessage(text: string): string {
 }
 
 export function getAuthHeader(): Record<string, string> {
-  const t = sessionStorage.getItem('ai_chat_token');
+  const t = getStoredToken();
   if (!t) return {};
   return { Authorization: `Bearer ${t}` };
 }

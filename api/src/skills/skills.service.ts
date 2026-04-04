@@ -1,7 +1,11 @@
-import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import {
@@ -11,23 +15,23 @@ import {
   SystemMessage,
   ToolMessage,
 } from '@langchain/core/messages';
-import { DynamicStructuredTool, DynamicTool } from '@langchain/core/tools';
+import { DynamicTool } from '@langchain/core/tools';
 import type { StructuredToolInterface } from '@langchain/core/tools';
-import { z } from 'zod';
 import { DocumentsService } from '../documents/documents.service';
 import {
   getSkillsRepoRoot,
   getSkillMdPath,
   isSkillRepoPresent,
-  pythonExecutable,
-  scriptPath,
 } from '../documents/documents-extract.util';
 import { createChatDeepSeek } from '../config/deepseek-chat';
 import { readSecret } from '../config/env.util';
+import { loadSkillManifest } from './manifest/skill-manifest.loader';
+import type { SkillManifest } from './manifest/skill-manifest.types';
+import { extractTextByKey } from './manifest/skill-extractors.registry';
+import { buildToolsFromManifest } from './manifest/skill-dynamic-tools.factory';
 
-const execFileAsync = promisify(execFile);
-
-export type SkillKind = 'pdf' | 'pptx';
+/** 技能 id（与 manifest 及 skills/{id} 目录名一致，当前为 pdf / pptx） */
+export type SkillKind = string;
 
 @Injectable()
 export class SkillsService implements OnModuleInit {
@@ -36,39 +40,46 @@ export class SkillsService implements OnModuleInit {
   constructor(private readonly documents: DocumentsService) {}
 
   onModuleInit() {
-    const dir = path.join(process.cwd(), 'uploads', 'skills-out');
-    void fs.mkdir(dir, { recursive: true }).catch((e) =>
-      this.logger.warn(`skills-out mkdir: ${e}`),
-    );
+    const base = process.cwd();
+    void fs
+      .mkdir(path.join(base, 'uploads', 'skills-out'), { recursive: true })
+      .catch((e) => this.logger.warn(`skills-out mkdir: ${e}`));
+    void fs
+      .mkdir(path.join(base, 'uploads', 'skills-work'), { recursive: true })
+      .catch((e) => this.logger.warn(`skills-work mkdir: ${e}`));
   }
 
-  private async loadSkillMarkdown(kind: SkillKind): Promise<string> {
+  async assertSkillSupported(skillId: string): Promise<void> {
+    try {
+      await loadSkillManifest(skillId);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new BadRequestException(
+        `skill 无效或无法加载 manifest：${skillId}（${msg}）`,
+      );
+    }
+  }
+
+  private async loadSkillMarkdown(
+    kind: string,
+    manifest: SkillManifest,
+  ): Promise<string> {
     const base = path.join(getSkillsRepoRoot(), 'skills', kind);
     const skillMd = await fs.readFile(path.join(base, 'SKILL.md'), 'utf8');
     let extra = '';
-    if (kind === 'pptx') {
+    for (const doc of manifest.supplementaryDocs ?? []) {
       try {
-        const editing = await fs.readFile(
-          path.join(base, 'editing.md'),
+        const text = await fs.readFile(
+          path.join(base, doc.relativePath),
           'utf8',
         );
-        extra += '\n\n--- editing.md (摘录) ---\n' + editing.slice(0, 12000);
+        extra +=
+          `\n\n--- ${doc.relativePath} (摘录) ---\n` +
+          text.slice(0, doc.maxSlice);
       } catch {
         /* optional */
       }
     }
-    if (kind === 'pdf') {
-      try {
-        const ref = await fs.readFile(
-          path.join(base, 'reference.md'),
-          'utf8',
-        );
-        extra += '\n\n--- reference.md (摘录) ---\n' + ref.slice(0, 12000);
-      } catch {
-        /* optional */
-      }
-    }
-    /** 控制总长度，避免 DeepSeek 上下文/工具调用报错 */
     return (skillMd + extra).slice(0, 45000);
   }
 
@@ -88,32 +99,69 @@ export class SkillsService implements OnModuleInit {
       );
     }
 
+    const manifest = await loadSkillManifest(input.skill);
+
     let extracted = '';
     if (input.file?.length) {
-      if (input.skill === 'pdf') {
-        extracted = (await this.documents.extractPdf(input.file)).text;
+      if (manifest.extractorKey) {
+        extracted = await extractTextByKey(
+          manifest.extractorKey,
+          this.documents,
+          input.file,
+        );
       } else {
-        extracted = (await this.documents.extractPptx(input.file)).text;
+        this.logger.warn(
+          `技能 ${input.skill} 的 manifest 未配置 extractorKey，已跳过上传文件的文本提取`,
+        );
       }
     }
 
-    const skillMd = await this.loadSkillMarkdown(input.skill);
+    const skillMd = await this.loadSkillMarkdown(input.skill, manifest);
     const outDir = path.join(process.cwd(), 'uploads', 'skills-out');
     await fs.mkdir(outDir, { recursive: true });
 
+    const workDir = path.join(
+      process.cwd(),
+      'uploads',
+      'skills-work',
+      `${Date.now()}-${randomBytes(4).toString('hex')}`,
+    );
+    await fs.mkdir(workDir, { recursive: true });
+
+    let sessionUploadPath: string | undefined;
+    if (input.file?.length) {
+      const ext = input.skill === 'pdf' ? '.pdf' : '.pptx';
+      sessionUploadPath = path.join(workDir, `session_input${ext}`);
+      await fs.writeFile(sessionUploadPath, input.file);
+    }
+
+    const pathHint =
+      `【会话工作目录（可读写）】\n${workDir}\n` +
+      (sessionUploadPath
+        ? `【本地上传文件绝对路径】\n${sessionUploadPath}\n调用仓库脚本处理该文件时请直接使用此路径作为输入。\n`
+        : '【本地上传文件】无（纯生成类任务可不依赖文件路径）。\n');
+
     const artifacts: { filename: string; url: string }[] = [];
 
-    const tools = this.buildTools(input.skill, extracted, outDir, artifacts);
+    const tools = this.buildTools(
+      manifest,
+      extracted,
+      input.skill,
+      workDir,
+      outDir,
+      artifacts,
+    );
 
     const system = `你是「${input.skill} Skill」编排助手。你必须**严格依照**下方 SKILL.md（及摘录）中的能力描述、推荐工具与典型流程来工作；**按需执行**——只落实用户当前请求，不擅自加戏、不执行 SKILL 未涉及的多余步骤。
 
 用中文回复。
 
 规则：
-1. 先对照 SKILL 判断用户需求属于哪类任务，再决定是否调用下方工具；工具能完成的才调用，否则说明 SKILL 中给出的命令/依赖（如 qpdf、pdfplumber、markitdown），禁止谎称已执行。
-2. 用户已上传文件时，提取文本已附在「用户消息」中；可再调用 get_extracted_text 核对。
+1. 先对照 SKILL 判断用户需求属于哪类任务，再决定是否调用下方工具；工具能完成的才调用，否则说明 SKILL 中给出的命令/依赖（如 qpdf、pdfplumber、markitdown、LibreOffice），禁止谎称已执行。
+2. 用户已上传文件时，提取文本已附在「用户消息」中；可再调用 get_extracted_text 核对；需要操作原文件时请使用下方给出的绝对路径。
 3. 生成文件后工具会返回下载路径，请在回复中写明可下载链接。
 
+${pathHint}
 --- Skill 文档 ---
 ${skillMd}
 --- 结束 ---`;
@@ -197,130 +245,34 @@ ${skillMd}
   }
 
   private buildTools(
-    skill: SkillKind,
+    manifest: SkillManifest,
     extracted: string,
+    skillId: string,
+    workDir: string,
     outDir: string,
     artifacts: { filename: string; url: string }[],
   ): StructuredToolInterface[] {
-    /** 无参工具用 DynamicTool，避免 z.object({}) 在部分模型/校验下触发 invoke 异常 */
-    const list: StructuredToolInterface[] = [
-      new DynamicTool({
-        name: 'get_extracted_text',
-        description:
-          '返回本会话已从上传 PDF/PPTX 提取的完整文本；未上传文件时说明原因。参数可忽略。',
-        func: async (_input: string) =>
-          extracted || '(未上传文件或提取结果为空)',
-      }),
-    ];
-
-    if (skill === 'pdf') {
+    const list: StructuredToolInterface[] = [];
+    if (manifest.includeExtractedTextTool !== false) {
       list.push(
-        new DynamicStructuredTool({
-          name: 'create_pdf_file',
+        new DynamicTool({
+          name: 'get_extracted_text',
           description:
-            '使用 reportlab 生成简易 PDF 并保存到服务器，可下载。用于「创建新 PDF」类需求。',
-          schema: z.object({
-            title: z.string().describe('文档标题'),
-            body: z.string().describe('正文，可多行'),
-          }),
-          func: async ({ title, body }) =>
-            this.writePdfArtifact(outDir, title, body, artifacts),
+            '返回本会话已从上传 PDF/PPTX 提取的完整文本；未上传文件时说明原因。参数可忽略。',
+          func: async (_input: string) =>
+            extracted || '(未上传文件或提取结果为空)',
         }),
       );
     }
-
-    if (skill === 'pptx') {
-      list.push(
-        new DynamicStructuredTool({
-          name: 'create_pptx_file',
-          description:
-            '使用 python-pptx 生成 PPTX：封面标题 + 内容页。每页字符串若含多行：第一行为该页标题，其余行为正文要点；若仅一行则只填正文区。',
-          schema: z.object({
-            title: z.string().describe('封面标题'),
-            slides: z
-              .array(z.string())
-              .describe(
-                '每页一段文本，顺序即幻灯片顺序；多行时用换行分隔标题与要点',
-              ),
-          }),
-          func: async ({ title, slides }) => {
-            const r = await this.writePptxArtifact(
-              outDir,
-              title,
-              slides,
-              artifacts,
-            );
-            return r;
-          },
-        }),
-      );
-    }
-
+    list.push(
+      ...buildToolsFromManifest(
+        manifest,
+        skillId,
+        workDir,
+        outDir,
+        artifacts,
+      ),
+    );
     return list;
-  }
-
-  private async writePdfArtifact(
-    outDir: string,
-    title: string,
-    body: string,
-    artifacts: { filename: string; url: string }[],
-  ): Promise<string> {
-    const name = `skill-${Date.now()}-${randomBytes(4).toString('hex')}.pdf`;
-    const outPath = path.join(outDir, name);
-    const payload = { path: outPath, title, body };
-    const jsonPath = `${outPath}.json`;
-    await fs.writeFile(jsonPath, JSON.stringify(payload), 'utf8');
-    try {
-      const py = pythonExecutable();
-      await execFileAsync(py, [scriptPath('skill_write_pdf.py'), jsonPath], {
-        maxBuffer: 20 * 1024 * 1024,
-        windowsHide: true,
-        env: { ...process.env, PYTHONUTF8: '1' },
-      });
-    } finally {
-      await fs.unlink(jsonPath).catch(() => undefined);
-    }
-    if (artifacts) {
-      const artifact = { filename: name, url: `/api/skills/artifacts/${name}` };
-      artifacts.push(artifact);
-    }
-    return JSON.stringify({
-      ok: true,
-      message: '已生成 PDF',
-      filename: name,
-      url: `/api/skills/artifacts/${name}`,
-    });
-  }
-
-  private async writePptxArtifact(
-    outDir: string,
-    title: string,
-    slides: string[],
-    artifacts: { filename: string; url: string }[],
-  ): Promise<string> {
-    const name = `skill-${Date.now()}-${randomBytes(4).toString('hex')}.pptx`;
-    const outPath = path.join(outDir, name);
-    const payload = { path: outPath, title, slides };
-    const jsonPath = `${outPath}.json`;
-    await fs.writeFile(jsonPath, JSON.stringify(payload), 'utf8');
-    try {
-      const py = pythonExecutable();
-      await execFileAsync(py, [scriptPath('skill_write_pptx.py'), jsonPath], {
-        maxBuffer: 20 * 1024 * 1024,
-        windowsHide: true,
-        env: { ...process.env, PYTHONUTF8: '1' },
-      });
-    } finally {
-      await fs.unlink(jsonPath).catch(() => undefined);
-    }
-    if (artifacts) {
-      artifacts.push({ filename: name, url: `/api/skills/artifacts/${name}` });
-    }
-    return JSON.stringify({
-      ok: true,
-      message: '已生成 PPTX',
-      filename: name,
-      url: `/api/skills/artifacts/${name}`,
-    });
   }
 }

@@ -1,0 +1,166 @@
+{
+  "id": "pdf",
+  "extractorKey": "pdf",
+  "includeExtractedTextTool": true,
+  "supplementaryDocs": [
+    { "relativePath": "reference.md", "maxSlice": 12000 }
+  ],
+  "tools": [
+    {
+      "name": "create_pdf_file",
+      "description": "使用 api 内置 reportlab 脚本生成简易 PDF 并保存到服务器。用于「从零创建新 PDF」类需求。",
+      "parameters": [
+        { "name": "title", "type": "string", "description": "文档标题" },
+        { "name": "body", "type": "string", "description": "正文，可多行" }
+      ],
+      "executor": {
+        "kind": "pythonJsonArtifact",
+        "script": "skill_write_pdf.py",
+        "fileExtension": ".pdf",
+        "payloadFields": ["title", "body"],
+        "successMessage": "已生成 PDF"
+      }
+    },
+    {
+      "name": "pdf_extract_form_structure",
+      "description": "third_party 脚本 extract_form_structure.py：从非可填 PDF 提取表单结构（标签/线/复选框等）到 JSON。需 pdfplumber。",
+      "parameters": [
+        { "name": "inputPdf", "type": "string", "description": "输入 PDF 绝对路径（如会话工作目录或 session_input.pdf）" },
+        { "name": "outputJson", "type": "string", "description": "输出结构 JSON 的绝对路径（建议放在会话工作目录下）" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/extract_form_structure.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "inputPdf" },
+          { "param": "outputJson" }
+        ],
+        "artifactOutputKeys": ["outputJson"]
+      }
+    },
+    {
+      "name": "pdf_extract_form_field_info",
+      "description": "third_party 脚本 extract_form_field_info.py：导出可填表单的字段信息 JSON。需 pypdf。",
+      "parameters": [
+        { "name": "inputPdf", "type": "string", "description": "输入 PDF 绝对路径" },
+        { "name": "outputJson", "type": "string", "description": "输出字段信息 JSON 绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/extract_form_field_info.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "inputPdf" },
+          { "param": "outputJson" }
+        ],
+        "artifactOutputKeys": ["outputJson"]
+      }
+    },
+    {
+      "name": "pdf_fill_fillable_fields",
+      "description": "third_party 脚本 fill_fillable_fields.py：按 JSON 填写可填表单域并输出 PDF。",
+      "parameters": [
+        { "name": "inputPdf", "type": "string", "description": "输入 PDF 绝对路径" },
+        { "name": "fieldsJson", "type": "string", "description": "字段值 JSON 文件绝对路径" },
+        { "name": "outputPdf", "type": "string", "description": "输出 PDF 绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/fill_fillable_fields.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "inputPdf" },
+          { "param": "fieldsJson" },
+          { "param": "outputPdf" }
+        ],
+        "artifactOutputKeys": ["outputPdf"]
+      }
+    },
+    {
+      "name": "pdf_fill_form_with_annotations",
+      "description": "third_party 脚本 fill_pdf_form_with_annotations.py：按 JSON 用注释方式填写非交互式表单区域。",
+      "parameters": [
+        { "name": "inputPdf", "type": "string", "description": "输入 PDF 绝对路径" },
+        { "name": "fieldsJson", "type": "string", "description": "字段 JSON 绝对路径" },
+        { "name": "outputPdf", "type": "string", "description": "输出 PDF 绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/fill_pdf_form_with_annotations.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "inputPdf" },
+          { "param": "fieldsJson" },
+          { "param": "outputPdf" }
+        ],
+        "artifactOutputKeys": ["outputPdf"]
+      }
+    },
+    {
+      "name": "pdf_check_fillable_fields",
+      "description": "third_party 脚本 check_fillable_fields.py：检查 PDF 是否含可填表单域（输出到 stdout）。",
+      "parameters": [
+        { "name": "inputPdf", "type": "string", "description": "输入 PDF 绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/check_fillable_fields.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [{ "param": "inputPdf" }]
+      }
+    },
+    {
+      "name": "pdf_check_bounding_boxes",
+      "description": "third_party 脚本 check_bounding_boxes.py：校验表单字段 JSON 中标签框与输入框是否重叠（stdout）。",
+      "parameters": [
+        { "name": "fieldsJson", "type": "string", "description": "表单字段 JSON 绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/check_bounding_boxes.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [{ "param": "fieldsJson" }]
+      }
+    },
+    {
+      "name": "pdf_convert_to_images",
+      "description": "third_party 脚本 convert_pdf_to_images.py：将 PDF 每页转为 PNG（需 pdf2image/poppler）。输出在指定目录。",
+      "parameters": [
+        { "name": "inputPdf", "type": "string", "description": "输入 PDF 绝对路径" },
+        { "name": "outputDirectory", "type": "string", "description": "输出 PNG 目录绝对路径（需已存在或可写）" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/convert_pdf_to_images.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "inputPdf" },
+          { "param": "outputDirectory" }
+        ]
+      }
+    },
+    {
+      "name": "pdf_create_validation_image",
+      "description": "third_party 脚本 create_validation_image.py：在页面截图上绘制字段框辅助校验。需 PIL。",
+      "parameters": [
+        { "name": "pageNumber", "type": "string", "description": "页码（从 1 起的字符串，如 \"1\"）" },
+        { "name": "fieldsJson", "type": "string", "description": "字段 JSON 绝对路径" },
+        { "name": "inputImagePath", "type": "string", "description": "输入 PNG 绝对路径" },
+        { "name": "outputImagePath", "type": "string", "description": "输出 PNG 绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/create_validation_image.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "pageNumber" },
+          { "param": "fieldsJson" },
+          { "param": "inputImagePath" },
+          { "param": "outputImagePath" }
+        ],
+        "artifactOutputKeys": ["outputImagePath"]
+      }
+    }
+  ]
+}

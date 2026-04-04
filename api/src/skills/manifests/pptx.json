@@ -1,0 +1,78 @@
+{
+  "id": "pptx",
+  "extractorKey": "pptx",
+  "includeExtractedTextTool": true,
+  "supplementaryDocs": [
+    { "relativePath": "editing.md", "maxSlice": 12000 }
+  ],
+  "tools": [
+    {
+      "name": "create_pptx_file",
+      "description": "使用 api 内置 python-pptx 脚本生成简易 PPTX（封面+内容页）并保存到服务器。",
+      "parameters": [
+        { "name": "title", "type": "string", "description": "封面标题" },
+        {
+          "name": "slides",
+          "type": "array",
+          "itemType": "string",
+          "description": "每页一段文本，顺序即幻灯片顺序"
+        }
+      ],
+      "executor": {
+        "kind": "pythonJsonArtifact",
+        "script": "skill_write_pptx.py",
+        "fileExtension": ".pptx",
+        "payloadFields": ["title", "slides"],
+        "successMessage": "已生成 PPTX"
+      }
+    },
+    {
+      "name": "pptx_thumbnail_grid",
+      "description": "third_party 脚本 thumbnail.py：从 PPTX 生成幻灯片缩略图网格 JPG（默认 3 列，见脚本 --cols）。依赖本机 LibreOffice/soffice 与 office 子包。outputPrefix 为不含扩展名的路径前缀，将生成 {prefix}.jpg。",
+      "parameters": [
+        { "name": "inputPptx", "type": "string", "description": "输入 .pptx 绝对路径" },
+        { "name": "outputPrefix", "type": "string", "description": "输出图像路径前缀（无扩展名），如 .../work/thumb" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/thumbnail.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "inputPptx" },
+          { "param": "outputPrefix" }
+        ],
+        "artifactFromPrefix": { "param": "outputPrefix", "suffix": ".jpg" }
+      }
+    },
+    {
+      "name": "pptx_clean_unpacked",
+      "description": "third_party 脚本 clean.py：清理已解包 PPTX 目录中的孤儿文件（需先 unpack）。参数为解包目录绝对路径。",
+      "parameters": [
+        { "name": "unpackedDir", "type": "string", "description": "已解包的 PPTX 根目录绝对路径" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/clean.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [{ "param": "unpackedDir" }]
+      }
+    },
+    {
+      "name": "pptx_add_slide",
+      "description": "third_party 脚本 add_slide.py：在已解包 PPTX 目录中新增幻灯片（复制 slide 或从 layout 创建）。",
+      "parameters": [
+        { "name": "unpackedDir", "type": "string", "description": "解包目录绝对路径" },
+        { "name": "source", "type": "string", "description": "如 slide2.xml 或 slideLayout2.xml" }
+      ],
+      "executor": {
+        "kind": "skillRepoArgv",
+        "scriptRelativePath": "scripts/add_slide.py",
+        "cwdRelative": "scripts",
+        "argvTemplate": [
+          { "param": "unpackedDir" },
+          { "param": "source" }
+        ]
+      }
+    }
+  ]
+}

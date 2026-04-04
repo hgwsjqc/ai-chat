@@ -35,15 +35,17 @@ export class SkillsController {
     @Body('message') message: string,
     @UploadedFile() file: Express.Multer.File | undefined,
   ) {
-    if (skill !== 'pdf' && skill !== 'pptx') {
-      throw new BadRequestException('skill 须为 pdf 或 pptx');
+    if (!skill?.trim()) {
+      throw new BadRequestException('请填写 skill');
     }
+    const skillId = skill.trim();
+    await this.skills.assertSkillSupported(skillId);
     if (!message?.trim()) {
       throw new BadRequestException('请填写 message');
     }
     try {
       return await this.skills.runAgent({
-        skill,
+        skill: skillId,
         message: message.trim(),
         file: file?.buffer,
       });
@@ -61,7 +63,9 @@ export class SkillsController {
   @Get('artifacts/:name')
   async artifact(@Param('name') name: string, @Res() res: Response) {
     const safe = path.basename(name);
-    if (!/^[a-zA-Z0-9._-]+\.(pdf|pptx)$/.test(safe)) {
+    if (
+      !/^[a-zA-Z0-9._-]+\.(pdf|pptx|png|jpe?g|json|txt)$/i.test(safe)
+    ) {
       throw new BadRequestException('无效文件名');
     }
     const p = path.join(process.cwd(), 'uploads', 'skills-out', safe);

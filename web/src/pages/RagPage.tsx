@@ -20,12 +20,16 @@ export default function RagPage() {
   const load = useCallback(() => {
     if (!token) return;
     api<Doc[]>('/api/rag/documents')
-      .then(setDocs)
-      .catch((e) =>
+      .then((d) => {
+        setErr(null);
+        setDocs(Array.isArray(d) ? d : []);
+      })
+      .catch((e) => {
+        setDocs([]);
         setErr(
           e instanceof Error ? e.message : '无法加载文档列表',
-        ),
-      );
+        );
+      });
   }, [token]);
 
   useEffect(() => {

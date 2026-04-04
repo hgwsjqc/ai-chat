@@ -20,7 +20,7 @@ export class DocumentsService {
     return { text };
   }
 
-  private ensureSkillRepoOrThrow(kind: 'pdf' | 'pptx'): void {
+  private ensureSkillRepoOrThrow(kind: string): void {
     if (isSkillRepoPresent(kind)) return;
     throw new NotFoundException(
       `未找到本地 Skill：${getSkillMdPath(kind)}。请在 ai-chat 根目录执行：node scripts/install-skills.mjs`,

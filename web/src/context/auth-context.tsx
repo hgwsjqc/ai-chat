@@ -5,9 +5,12 @@ import {
   useMemo,
   useState,
 } from 'react';
-
-const SK_TOKEN = 'ai_chat_token';
-const SK_PHONE = 'ai_chat_phone';
+import {
+  clearStoredSession,
+  getStoredPhone,
+  getStoredToken,
+  setStoredSession,
+} from '../auth-storage';
 
 type AuthContextValue = {
   token: string | null;
@@ -18,31 +21,18 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function readStoredPhone(): string | null {
-  return (
-    sessionStorage.getItem(SK_PHONE) ||
-    sessionStorage.getItem('ai_chat_email')
-  );
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string | null>(() =>
-    sessionStorage.getItem(SK_TOKEN),
-  );
-  const [phone, setPhone] = useState<string | null>(() => readStoredPhone());
+  const [token, setToken] = useState<string | null>(() => getStoredToken());
+  const [phone, setPhone] = useState<string | null>(() => getStoredPhone());
 
   const setSession = useCallback((t: string, p: string) => {
-    sessionStorage.setItem(SK_TOKEN, t);
-    sessionStorage.setItem(SK_PHONE, p);
-    sessionStorage.removeItem('ai_chat_email');
+    setStoredSession(t, p);
     setToken(t);
     setPhone(p);
   }, []);
 
   const logout = useCallback(() => {
-    sessionStorage.removeItem(SK_TOKEN);
-    sessionStorage.removeItem(SK_PHONE);
-    sessionStorage.removeItem('ai_chat_email');
+    clearStoredSession();
     setToken(null);
     setPhone(null);
   }, []);
